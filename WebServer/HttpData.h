@@ -83,6 +83,10 @@ class HttpData : public std::enable_shared_from_this<HttpData> {
   EventLoop *getLoop() { return loop_; }
   void handleClose();
   void newEvent();
+  
+  // 设置客户端IP（用于限流）
+  void setClientIP(const std::string& ip) { clientIP_ = ip; }
+  std::string getClientIP() const { return clientIP_; }
 
  private:
   EventLoop *loop_;
@@ -97,6 +101,7 @@ class HttpData : public std::enable_shared_from_this<HttpData> {
   HttpVersion HTTPVersion_;
   std::string fileName_;
   std::string path_;
+  std::string clientIP_;  // 客户端IP，用于限流
   int nowReadPos_;
   ProcessState state_;
   ParseState hState_;
