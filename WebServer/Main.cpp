@@ -4,6 +4,7 @@
 #include <string>
 #include "EventLoop.h"
 #include "Server.h"
+#include "DynamicHandler.h"
 #include "base/Logging.h"
 
 
@@ -42,6 +43,15 @@ int main(int argc, char *argv[]) {
 #ifndef _PTHREADS
   LOG << "_PTHREADS is not defined !";
 #endif
+  // 初始化动态处理器
+    g_dynamicHandler = std::make_shared<DynamicHandler>();
+
+    // 初始化数据库连接池
+    if (!g_dynamicHandler->initDBPool("localhost", "root", "password", "testdb", 3306, 5, 100, 10000, 60000)) {
+        LOG << "数据库连接池初始化失败";
+        return -1;
+    }
+
   EventLoop mainLoop;
   Server myHTTPServer(&mainLoop, threadNum, port);
   myHTTPServer.start();

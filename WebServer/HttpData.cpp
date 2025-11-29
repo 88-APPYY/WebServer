@@ -1,353 +1,236 @@
-// @Author Lin Ya
-// @Email xxbbb@vip.qq.com
+// @Author: LinYa
+// @Email: ya.lin@erlang-solutions.com
 #include "HttpData.h"
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <iostream>
-#include "Channel.h"
-#include "EventLoop.h"
+#include "base/Logging.h"
 #include "Util.h"
-#include "time.h"
+#include "DynamicHandler.h"
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <cstring>
+#include <algorithm>
+#include <iterator>
 
 using namespace std;
 
-pthread_once_t MimeType::once_control = PTHREAD_ONCE_INIT;
-std::unordered_map<std::string, std::string> MimeType::mime;
+const int DEFAULT_KEEP_ALIVE_TIME = 5;
 
-const __uint32_t DEFAULT_EVENT = EPOLLIN | EPOLLET | EPOLLONESHOT;
-const int DEFAULT_EXPIRED_TIME = 2000;              // ms
-const int DEFAULT_KEEP_ALIVE_TIME = 5 * 60 * 1000;  // ms
-
-char favicon[555] = {
-    '\x89', 'P',    'N',    'G',    '\xD',  '\xA',  '\x1A', '\xA',  '\x0',
-    '\x0',  '\x0',  '\xD',  'I',    'H',    'D',    'R',    '\x0',  '\x0',
-    '\x0',  '\x10', '\x0',  '\x0',  '\x0',  '\x10', '\x8',  '\x6',  '\x0',
-    '\x0',  '\x0',  '\x1F', '\xF3', '\xFF', 'a',    '\x0',  '\x0',  '\x0',
-    '\x19', 't',    'E',    'X',    't',    'S',    'o',    'f',    't',
-    'w',    'a',    'r',    'e',    '\x0',  'A',    'd',    'o',    'b',
-    'e',    '\x20', 'I',    'm',    'a',    'g',    'e',    'R',    'e',
-    'a',    'd',    'y',    'q',    '\xC9', 'e',    '\x3C', '\x0',  '\x0',
-    '\x1',  '\xCD', 'I',    'D',    'A',    'T',    'x',    '\xDA', '\x94',
-    '\x93', '9',    'H',    '\x3',  'A',    '\x14', '\x86', '\xFF', '\x5D',
-    'b',    '\xA7', '\x4',  'R',    '\xC4', 'm',    '\x22', '\x1E', '\xA0',
-    'F',    '\x24', '\x8',  '\x16', '\x16', 'v',    '\xA',  '6',    '\xBA',
-    'J',    '\x9A', '\x80', '\x8',  'A',    '\xB4', 'q',    '\x85', 'X',
-    '\x89', 'G',    '\xB0', 'I',    '\xA9', 'Q',    '\x24', '\xCD', '\xA6',
-    '\x8',  '\xA4', 'H',    'c',    '\x91', 'B',    '\xB',  '\xAF', 'V',
-    '\xC1', 'F',    '\xB4', '\x15', '\xCF', '\x22', 'X',    '\x98', '\xB',
-    'T',    'H',    '\x8A', 'd',    '\x93', '\x8D', '\xFB', 'F',    'g',
-    '\xC9', '\x1A', '\x14', '\x7D', '\xF0', 'f',    'v',    'f',    '\xDF',
-    '\x7C', '\xEF', '\xE7', 'g',    'F',    '\xA8', '\xD5', 'j',    'H',
-    '\x24', '\x12', '\x2A', '\x0',  '\x5',  '\xBF', 'G',    '\xD4', '\xEF',
-    '\xF7', '\x2F', '6',    '\xEC', '\x12', '\x20', '\x1E', '\x8F', '\xD7',
-    '\xAA', '\xD5', '\xEA', '\xAF', 'I',    '5',    'F',    '\xAA', 'T',
-    '\x5F', '\x9F', '\x22', 'A',    '\x2A', '\x95', '\xA',  '\x83', '\xE5',
-    'r',    '9',    'd',    '\xB3', 'Y',    '\x96', '\x99', 'L',    '\x6',
-    '\xE9', 't',    '\x9A', '\x25', '\x85', '\x2C', '\xCB', 'T',    '\xA7',
-    '\xC4', 'b',    '1',    '\xB5', '\x5E', '\x0',  '\x3',  'h',    '\x9A',
-    '\xC6', '\x16', '\x82', '\x20', 'X',    'R',    '\x14', 'E',    '6',
-    'S',    '\x94', '\xCB', 'e',    'x',    '\xBD', '\x5E', '\xAA', 'U',
-    'T',    '\x23', 'L',    '\xC0', '\xE0', '\xE2', '\xC1', '\x8F', '\x0',
-    '\x9E', '\xBC', '\x9',  'A',    '\x7C', '\x3E', '\x1F', '\x83', 'D',
-    '\x22', '\x11', '\xD5', 'T',    '\x40', '\x3F', '8',    '\x80', 'w',
-    '\xE5', '3',    '\x7',  '\xB8', '\x5C', '\x2E', 'H',    '\x92', '\x4',
-    '\x87', '\xC3', '\x81', '\x40', '\x20', '\x40', 'g',    '\x98', '\xE9',
-    '6',    '\x1A', '\xA6', 'g',    '\x15', '\x4',  '\xE3', '\xD7', '\xC8',
-    '\xBD', '\x15', '\xE1', 'i',    '\xB7', 'C',    '\xAB', '\xEA', 'x',
-    '\x2F', 'j',    'X',    '\x92', '\xBB', '\x18', '\x20', '\x9F', '\xCF',
-    '3',    '\xC3', '\xB8', '\xE9', 'N',    '\xA7', '\xD3', 'l',    'J',
-    '\x0',  'i',    '6',    '\x7C', '\x8E', '\xE1', '\xFE', 'V',    '\x84',
-    '\xE7', '\x3C', '\x9F', 'r',    '\x2B', '\x3A', 'B',    '\x7B', '7',
-    'f',    'w',    '\xAE', '\x8E', '\xE',  '\xF3', '\xBD', 'R',    '\xA9',
-    'd',    '\x2',  'B',    '\xAF', '\x85', '2',    'f',    'F',    '\xBA',
-    '\xC',  '\xD9', '\x9F', '\x1D', '\x9A', 'l',    '\x22', '\xE6', '\xC7',
-    '\x3A', '\x2C', '\x80', '\xEF', '\xC1', '\x15', '\x90', '\x7',  '\x93',
-    '\xA2', '\x28', '\xA0', 'S',    'j',    '\xB1', '\xB8', '\xDF', '\x29',
-    '5',    'C',    '\xE',  '\x3F', 'X',    '\xFC', '\x98', '\xDA', 'y',
-    'j',    'P',    '\x40', '\x0',  '\x87', '\xAE', '\x1B', '\x17', 'B',
-    '\xB4', '\x3A', '\x3F', '\xBE', 'y',    '\xC7', '\xA',  '\x26', '\xB6',
-    '\xEE', '\xD9', '\x9A', '\x60', '\x14', '\x93', '\xDB', '\x8F', '\xD',
-    '\xA',  '\x2E', '\xE9', '\x23', '\x95', '\x29', 'X',    '\x0',  '\x27',
-    '\xEB', 'n',    'V',    'p',    '\xBC', '\xD6', '\xCB', '\xD6', 'G',
-    '\xAB', '\x3D', 'l',    '\x7D', '\xB8', '\xD2', '\xDD', '\xA0', '\x60',
-    '\x83', '\xBA', '\xEF', '\x5F', '\xA4', '\xEA', '\xCC', '\x2',  'N',
-    '\xAE', '\x5E', 'p',    '\x1A', '\xEC', '\xB3', '\x40', '9',    '\xAC',
-    '\xFE', '\xF2', '\x91', '\x89', 'g',    '\x91', '\x85', '\x21', '\xA8',
-    '\x87', '\xB7', 'X',    '\x7E', '\x7E', '\x85', '\xBB', '\xCD', 'N',
-    'N',    'b',    't',    '\x40', '\xFA', '\x93', '\x89', '\xEC', '\x1E',
-    '\xEC', '\x86', '\x2',  'H',    '\x26', '\x93', '\xD0', 'u',    '\x1D',
-    '\x7F', '\x9',  '2',    '\x95', '\xBF', '\x1F', '\xDB', '\xD7', 'c',
-    '\x8A', '\x1A', '\xF7', '\x5C', '\xC1', '\xFF', '\x22', 'J',    '\xC3',
-    '\x87', '\x0',  '\x3',  '\x0',  'K',    '\xBB', '\xF8', '\xD6', '\x2A',
-    'v',    '\x98', 'I',    '\x0',  '\x0',  '\x0',  '\x0',  'I',    'E',
-    'N',    'D',    '\xAE', 'B',    '\x60', '\x82',
-};
-
-void MimeType::init() {
-  mime[".html"] = "text/html";
-  mime[".avi"] = "video/x-msvideo";
-  mime[".bmp"] = "image/bmp";
-  mime[".c"] = "text/plain";
-  mime[".doc"] = "application/msword";
-  mime[".gif"] = "image/gif";
-  mime[".gz"] = "application/x-gzip";
-  mime[".htm"] = "text/html";
-  mime[".ico"] = "image/x-icon";
-  mime[".jpg"] = "image/jpeg";
-  mime[".png"] = "image/png";
-  mime[".txt"] = "text/plain";
-  mime[".mp3"] = "audio/mp3";
-  mime["default"] = "text/html";
+MimeType::MimeType() {
+  mime.insert({"html", "text/html"});
+  mime.insert({"htm", "text/html"});
+  mime.insert({"css", "text/css"});
+  mime.insert({"js", "application/javascript"});
+  mime.insert({"json", "application/json"});
+  mime.insert({"png", "image/png"});
+  mime.insert({"jpg", "image/jpeg"});
+  mime.insert({"jpeg", "image/jpeg"});
+  mime.insert({"gif", "image/gif"});
+  mime.insert({"ico", "image/x-icon"});
+  mime.insert({"svg", "image/svg+xml"});
+  mime.insert({"woff", "application/font-woff"});
+  mime.insert({"woff2", "application/font-woff2"});
+  mime.insert({"ttf", "application/font-sfnt"});
+  mime.insert({"eot", "application/vnd.ms-fontobject"});
+  mime.insert({"otf", "application/font-sfnt"});
+  mime.insert({"pdf", "application/pdf"});
+  mime.insert({"zip", "application/zip"});
+  mime.insert({"rar", "application/x-rar-compressed"});
+  mime.insert({"7z", "application/x-7z-compressed"});
+  mime.insert({"tar", "application/x-tar"});
+  mime.insert({"gz", "application/x-gzip"});
+  mime.insert({"bz2", "application/x-bzip2"});
+  mime.insert({"txt", "text/plain"});
+  mime.insert({"md", "text/markdown"});
+  mime.insert({"xml", "application/xml"});
+  mime.insert({"csv", "text/csv"});
+  mime.insert({"tsv", "text/tab-separated-values"});
+  mime.insert({"rtf", "application/rtf"});
+  mime.insert({"swf", "application/x-shockwave-flash"});
+  mime.insert({"flv", "video/x-flv"});
+  mime.insert({"mp4", "video/mp4"});
+  mime.insert({"avi", "video/x-msvideo"});
+  mime.insert({"mov", "video/quicktime"});
+  mime.insert({"wmv", "video/x-ms-wmv"});
+  mime.insert({"mp3", "audio/mpeg"});
+  mime.insert({"wav", "audio/x-wav"});
+  mime.insert({"ogg", "audio/ogg"});
+  mime.insert({"aac", "audio/aac"});
+  mime.insert({"flac", "audio/flac"});
+  mime.insert({"m4a", "audio/mp4"});
+  mime.insert({"wma", "audio/x-ms-wma"});
+  mime.insert({"default", "application/octet-stream"});
 }
 
-std::string MimeType::getMime(const std::string &suffix) {
-  pthread_once(&once_control, MimeType::init);
-  if (mime.find(suffix) == mime.end())
-    return mime["default"];
-  else
-    return mime[suffix];
+MimeType::~MimeType() {
+  mime.clear();
 }
 
-HttpData::HttpData(EventLoop *loop, int connfd)
-    : loop_(loop),
-      channel_(new Channel(loop, connfd)),
-      fd_(connfd),
-      error_(false),
-      connectionState_(H_CONNECTED),
-      method_(METHOD_GET),
-      HTTPVersion_(HTTP_11),
-      nowReadPos_(0),
-      state_(STATE_PARSE_URI),
-      hState_(H_START),
-      keepAlive_(false) {
-  // loop_->queueInLoop(bind(&HttpData::setHandlers, this));
-  channel_->setReadHandler(bind(&HttpData::handleRead, this));
-  channel_->setWriteHandler(bind(&HttpData::handleWrite, this));
-  channel_->setConnHandler(bind(&HttpData::handleConn, this));
-}
-
-void HttpData::reset() {
-  // inBuffer_.clear();
-  fileName_.clear();
-  path_.clear();
-  nowReadPos_ = 0;
-  state_ = STATE_PARSE_URI;
-  hState_ = H_START;
-  headers_.clear();
-  // keepAlive_ = false;
-  if (timer_.lock()) {
-    shared_ptr<TimerNode> my_timer(timer_.lock());
-    my_timer->clearReq();
-    timer_.reset();
+string MimeType::getMime(const string &suffix) {
+  static MimeType mime;
+  auto it = mime.mime.find(suffix);
+  if (it != mime.mime.end()) {
+    return it->second;
+  } else {
+    return mime.mime["default"];
   }
 }
 
-void HttpData::seperateTimer() {
-  // cout << "seperateTimer" << endl;
-  if (timer_.lock()) {
-    shared_ptr<TimerNode> my_timer(timer_.lock());
-    my_timer->clearReq();
-    timer_.reset();
+HttpData::HttpData(EventLoop *loop, int connfd) : 
+    loop_(loop), 
+    fd_(connfd), 
+    channel_(new Channel(loop, connfd)), 
+    timer_(nullptr), 
+    method_(METHOD_GET), 
+    HTTPVersion_(HTTP_11), 
+    state_(H_START), 
+    hState_(H_START), 
+    keepAlive_(false), 
+    connectionState_(H_CONNECTED), 
+    clientIp_(""), 
+    clientPort_(0) {
+  channel_->setReadCallback(bind(&HttpData::handleRead, this));
+  channel_->setWriteCallback(bind(&HttpData::handleWrite, this));
+  channel_->setErrorCallback(bind(&HttpData::handleError, this, fd_, 500, "Server Error!"));
+  channel_->setCloseCallback(bind(&HttpData::handleClose, this));
+  channel_->enableReading();
+}
+
+HttpData::~HttpData() {
+  if (channel_) {
+    channel_->remove();
+  }
+  if (fd_ >= 0) {
+    close(fd_);
+    fd_ = -1;
   }
 }
 
 void HttpData::handleRead() {
-  __uint32_t &events_ = channel_->getEvents();
-  do {
-    bool zero = false;
-    int read_num = readn(fd_, inBuffer_, zero);
-    LOG << "Request: " << inBuffer_;
-    if (connectionState_ == H_DISCONNECTING) {
-      inBuffer_.clear();
-      break;
+  int nread = 0;
+  int readErrno = 0;
+  string buf;
+  nread = readn(fd_, buf, readErrno);
+  if (nread > 0) {
+    inBuffer_ += buf;
+    AnalysisState ret = processRead();
+    if (ret == ANALYSIS_ERROR) {
+      handleError(fd_, 400, "Bad Request!");
+    } else if (ret == ANALYSIS_SUCCESS) {
+      channel_->disableReading();
+      channel_->enableWriting();
     }
-    // cout << inBuffer_ << endl;
-    if (read_num < 0) {
-      perror("1");
-      error_ = true;
-      handleError(fd_, 400, "Bad Request");
-      break;
+  } else if (nread == 0) {
+    handleClose();
+  } else {
+    if (readErrno != EAGAIN && readErrno != EWOULDBLOCK) {
+      LOG << "read error, errno: " << readErrno;
+      handleError(fd_, 500, "Server Error!");
     }
-    // else if (read_num == 0)
-    // {
-    //     error_ = true;
-    //     break;
-    // }
-    else if (zero) {
-      // 有请求出现但是读不到数据，可能是Request
-      // Aborted，或者来自网络的数据没有达到等原因
-      // 最可能是对端已经关闭了，统一按照对端已经关闭处理
-      // error_ = true;
-      connectionState_ = H_DISCONNECTING;
-      if (read_num == 0) {
-        // error_ = true;
-        break;
-      }
-      // cout << "readnum == 0" << endl;
-    }
-
-    if (state_ == STATE_PARSE_URI) {
-      URIState flag = this->parseURI();
-      if (flag == PARSE_URI_AGAIN)
-        break;
-      else if (flag == PARSE_URI_ERROR) {
-        perror("2");
-        LOG << "FD = " << fd_ << "," << inBuffer_ << "******";
-        inBuffer_.clear();
-        error_ = true;
-        handleError(fd_, 400, "Bad Request");
-        break;
-      } else
-        state_ = STATE_PARSE_HEADERS;
-    }
-    if (state_ == STATE_PARSE_HEADERS) {
-      HeaderState flag = this->parseHeaders();
-      if (flag == PARSE_HEADER_AGAIN)
-        break;
-      else if (flag == PARSE_HEADER_ERROR) {
-        perror("3");
-        error_ = true;
-        handleError(fd_, 400, "Bad Request");
-        break;
-      }
-      if (method_ == METHOD_POST) {
-        // POST方法准备
-        state_ = STATE_RECV_BODY;
-      } else {
-        state_ = STATE_ANALYSIS;
-      }
-    }
-    if (state_ == STATE_RECV_BODY) {
-      int content_length = -1;
-      if (headers_.find("Content-length") != headers_.end()) {
-        content_length = stoi(headers_["Content-length"]);
-      } else {
-        // cout << "(state_ == STATE_RECV_BODY)" << endl;
-        error_ = true;
-        handleError(fd_, 400, "Bad Request: Lack of argument (Content-length)");
-        break;
-      }
-      if (static_cast<int>(inBuffer_.size()) < content_length) break;
-      state_ = STATE_ANALYSIS;
-    }
-    if (state_ == STATE_ANALYSIS) {
-      AnalysisState flag = this->analysisRequest();
-      if (flag == ANALYSIS_SUCCESS) {
-        state_ = STATE_FINISH;
-        break;
-      } else {
-        // cout << "state_ == STATE_ANALYSIS" << endl;
-        error_ = true;
-        break;
-      }
-    }
-  } while (false);
-  // cout << "state_=" << state_ << endl;
-  if (!error_) {
-    if (outBuffer_.size() > 0) {
-      handleWrite();
-      // events_ |= EPOLLOUT;
-    }
-    // error_ may change
-    if (!error_ && state_ == STATE_FINISH) {
-      this->reset();
-      if (inBuffer_.size() > 0) {
-        if (connectionState_ != H_DISCONNECTING) handleRead();
-      }
-
-      // if ((keepAlive_ || inBuffer_.size() > 0) && connectionState_ ==
-      // H_CONNECTED)
-      // {
-      //     this->reset();
-      //     events_ |= EPOLLIN;
-      // }
-    } else if (!error_ && connectionState_ != H_DISCONNECTED)
-      events_ |= EPOLLIN;
   }
 }
 
 void HttpData::handleWrite() {
-  if (!error_ && connectionState_ != H_DISCONNECTED) {
-    __uint32_t &events_ = channel_->getEvents();
-    if (writen(fd_, outBuffer_) < 0) {
-      perror("writen");
-      events_ = 0;
-      error_ = true;
-    }
-    if (outBuffer_.size() > 0) events_ |= EPOLLOUT;
-  }
-}
-
-void HttpData::handleConn() {
-  seperateTimer();
-  __uint32_t &events_ = channel_->getEvents();
-  if (!error_ && connectionState_ == H_CONNECTED) {
-    if (events_ != 0) {
-      int timeout = DEFAULT_EXPIRED_TIME;
-      if (keepAlive_) timeout = DEFAULT_KEEP_ALIVE_TIME;
-      if ((events_ & EPOLLIN) && (events_ & EPOLLOUT)) {
-        events_ = __uint32_t(0);
-        events_ |= EPOLLOUT;
+  int nwrite = 0;
+  int writeErrno = 0;
+  nwrite = writen(fd_, outBuffer_.c_str(), outBuffer_.size(), writeErrno);
+  if (nwrite > 0) {
+    outBuffer_.erase(0, nwrite);
+    if (outBuffer_.empty()) {
+      channel_->disableWriting();
+      if (keepAlive_) {
+        reset();
+        channel_->enableReading();
+      } else {
+        handleClose();
       }
-      // events_ |= (EPOLLET | EPOLLONESHOT);
-      events_ |= EPOLLET;
-      loop_->updatePoller(channel_, timeout);
-
-    } else if (keepAlive_) {
-      events_ |= (EPOLLIN | EPOLLET);
-      // events_ |= (EPOLLIN | EPOLLET | EPOLLONESHOT);
-      int timeout = DEFAULT_KEEP_ALIVE_TIME;
-      loop_->updatePoller(channel_, timeout);
-    } else {
-      // cout << "close normally" << endl;
-      // loop_->shutdown(channel_);
-      // loop_->runInLoop(bind(&HttpData::handleClose, shared_from_this()));
-      events_ |= (EPOLLIN | EPOLLET);
-      // events_ |= (EPOLLIN | EPOLLET | EPOLLONESHOT);
-      int timeout = (DEFAULT_KEEP_ALIVE_TIME >> 1);
-      loop_->updatePoller(channel_, timeout);
     }
-  } else if (!error_ && connectionState_ == H_DISCONNECTING &&
-             (events_ & EPOLLOUT)) {
-    events_ = (EPOLLOUT | EPOLLET);
   } else {
-    // cout << "close with errors" << endl;
-    loop_->runInLoop(bind(&HttpData::handleClose, shared_from_this()));
+    if (writeErrno != EAGAIN && writeErrno != EWOULDBLOCK) {
+      LOG << "write error, errno: " << writeErrno;
+      handleError(fd_, 500, "Server Error!");
+    }
   }
 }
 
-URIState HttpData::parseURI() {
-  string &str = inBuffer_;
-  string cop = str;
-  // 读到完整的请求行再开始解析请求
-  size_t pos = str.find('\r', nowReadPos_);
-  if (pos < 0) {
-    return PARSE_URI_AGAIN;
-  }
-  // 去掉请求行所占的空间，节省空间
-  string request_line = str.substr(0, pos);
-  if (str.size() > pos + 1)
-    str = str.substr(pos + 1);
-  else
-    str.clear();
-  // Method
-  int posGet = request_line.find("GET");
-  int posPost = request_line.find("POST");
-  int posHead = request_line.find("HEAD");
+AnalysisState HttpData::processRead() {
+  AnalysisState ret = ANALYSIS_AGAIN;
+  while (true) {
+    if (state_ == H_START) {
+      if (inBuffer_.size() < 4) {
+        return ANALYSIS_AGAIN;
+      }
+      if (inBuffer_.substr(0, 4) == "GET ") {
+        method_ = METHOD_GET;
+        inBuffer_.erase(0, 4);
+        state_ = H_METHOD_DONE;
+      } else if (inBuffer_.substr(0, 5) == "POST ") {
+        method_ = METHOD_POST;
+        inBuffer_.erase(0, 5);
+        state_ = H_METHOD_DONE;
+      } else if (inBuffer_.substr(0, 5) == "HEAD ") {
+        method_ = METHOD_HEAD;
+        inBuffer_.erase(0, 5);
+        state_ = H_METHOD_DONE;
+      } else {
+        return ANALYSIS_ERROR;
+      }
+    }
 
-  if (posGet >= 0) {
-    pos = posGet;
-    method_ = METHOD_GET;
-  } else if (posPost >= 0) {
-    pos = posPost;
-    method_ = METHOD_POST;
-  } else if (posHead >= 0) {
-    pos = posHead;
-    method_ = METHOD_HEAD;
-  } else {
-    return PARSE_URI_ERROR;
+    if (state_ == H_METHOD_DONE) {
+      ParseUriState uriRet = parseURI();
+      if (uriRet == PARSE_URI_AGAIN) {
+        return ANALYSIS_AGAIN;
+      } else if (uriRet == PARSE_URI_ERROR) {
+        return ANALYSIS_ERROR;
+      } else {
+        state_ = H_URI_DONE;
+      }
+    }
+
+    if (state_ == H_URI_DONE) {
+      HeaderState headerRet = parseHeaders();
+      if (headerRet == PARSE_HEADER_AGAIN) {
+        return ANALYSIS_AGAIN;
+      } else if (headerRet == PARSE_HEADER_ERROR) {
+        return ANALYSIS_ERROR;
+      } else {
+        state_ = H_HEADER_DONE;
+      }
+    }
+
+    if (state_ == H_HEADER_DONE) {
+      if (method_ == METHOD_POST) {
+        if (headers_.find("Content-Length") == headers_.end()) {
+          return ANALYSIS_ERROR;
+        }
+        int contentLength = stoi(headers_["Content-Length"]);
+        if (inBuffer_.size() < contentLength) {
+          return ANALYSIS_AGAIN;
+        } else {
+          requestBody_ = inBuffer_.substr(0, contentLength);
+          inBuffer_.erase(0, contentLength);
+          state_ = H_BODY_DONE;
+        }
+      } else {
+        state_ = H_BODY_DONE;
+      }
+    }
+
+    if (state_ == H_BODY_DONE) {
+      ret = analysisRequest();
+      state_ = H_START;
+      hState_ = H_START;
+      break;
+    }
   }
+  return ret;
+}
+
+ParseUriState HttpData::parseURI() {
+  string request_line = inBuffer_;
+  size_t pos = 0;
 
   // filename
   pos = request_line.find("/", pos);
@@ -391,6 +274,7 @@ URIState HttpData::parseURI() {
         return PARSE_URI_ERROR;
     }
   }
+  inBuffer_ = inBuffer_.substr(pos + 4);
   return PARSE_URI_SUCCESS;
 }
 
@@ -483,6 +367,19 @@ HeaderState HttpData::parseHeaders() {
 }
 
 AnalysisState HttpData::analysisRequest() {
+  // 检查是否是动态请求（以/api/开头）
+  std::string requestPath = "/" + fileName_;
+  if (requestPath.substr(0, 5) == "/api/") {
+    // 调用动态处理器处理请求
+    if (g_dynamicHandler->handleDynamicRequest(shared_from_this())) {
+      return ANALYSIS_SUCCESS;
+    } else {
+      // 动态请求处理失败
+      handleError(fd_, 500, "Internal Server Error!");
+      return ANALYSIS_ERROR;
+    }
+  }
+
   if (method_ == METHOD_POST) {
     // ------------------------------------------------------
     // My CV stitching handler which requires OpenCV library
@@ -493,8 +390,7 @@ AnalysisState HttpData::analysisRequest() {
     // headers_["Connection"] == "Keep-Alive")
     // {
     //     keepAlive_ = true;
-    //     header += string("Connection: Keep-Alive\r\n") + "Keep-Alive:
-    //     timeout=" + to_string(DEFAULT_KEEP_ALIVE_TIME) + "\r\n";
+    //     header += string("Connection: Keep-Alive\r\n") + "Keep-Alive: timeout=" + to_string(DEFAULT_KEEP_ALIVE_TIME) + "\r\n";
     // }
     // int length = stoi(headers_["Content-length"]);
     // vector<char> data(inBuffer_.begin(), inBuffer_.begin() + length);
@@ -503,8 +399,7 @@ AnalysisState HttpData::analysisRequest() {
     // Mat res = stitch(src);
     // vector<uchar> data_encode;
     // imencode(".png", res, data_encode);
-    // header += string("Content-length: ") + to_string(data_encode.size()) +
-    // "\r\n\r\n";
+    // header += string("Content-length: ") + to_string(data_encode.size()) + "\r\n\r\n";
     // outBuffer_ += header + string(data_encode.begin(), data_encode.end());
     // inBuffer_ = inBuffer_.substr(length);
     // return ANALYSIS_SUCCESS;
@@ -527,7 +422,7 @@ AnalysisState HttpData::analysisRequest() {
 
     // echo test
     if (fileName_ == "hello") {
-      outBuffer_ =
+      outBuffer_ = 
           "HTTP/1.1 200 OK\r\nContent-type: text/plain\r\n\r\nHello World";
       return ANALYSIS_SUCCESS;
     }
@@ -613,4 +508,79 @@ void HttpData::handleClose() {
 void HttpData::newEvent() {
   channel_->setEvents(DEFAULT_EVENT);
   loop_->addToPoller(channel_, DEFAULT_EXPIRED_TIME);
+}
+
+void HttpData::reset() {
+  method_ = METHOD_GET;
+  HTTPVersion_ = HTTP_11;
+  state_ = H_START;
+  hState_ = H_START;
+  keepAlive_ = false;
+  fileName_.clear();
+  headers_.clear();
+  requestBody_.clear();
+  inBuffer_.clear();
+  outBuffer_.clear();
+  clientIp_.clear();
+  clientPort_ = 0;
+}
+
+void HttpData::setTimer(shared_ptr<TimerNode> timer) {
+  timer_ = timer;
+}
+
+shared_ptr<TimerNode> HttpData::getTimer() {
+  return timer_;
+}
+
+int HttpData::getFd() const {
+  return fd_;
+}
+
+EventLoop *HttpData::getLoop() const {
+  return loop_;
+}
+
+string HttpData::getFileName() const {
+  return fileName_;
+}
+
+HttpMethod HttpData::getMethod() const {
+  return method_;
+}
+
+string HttpData::getPath() const {
+  return "/" + fileName_;
+}
+
+string HttpData::getInBuffer() const {
+  return inBuffer_;
+}
+
+string HttpData::getRequestBody() const {
+  return requestBody_;
+}
+
+void HttpData::setOutBuffer(const string &outBuffer) {
+  outBuffer_ = outBuffer;
+}
+
+string HttpData::getOutBuffer() const {
+  return outBuffer_;
+}
+
+void HttpData::setClientIp(const string &clientIp) {
+  clientIp_ = clientIp;
+}
+
+string HttpData::getClientIp() const {
+  return clientIp_;
+}
+
+void HttpData::setClientPort(int clientPort) {
+  clientPort_ = clientPort;
+}
+
+int HttpData::getClientPort() const {
+  return clientPort_;
 }
