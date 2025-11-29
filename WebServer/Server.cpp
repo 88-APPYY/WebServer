@@ -70,6 +70,8 @@ void Server::handNewConn() {
     // setSocketNoLinger(accept_fd);
 
     shared_ptr<HttpData> req_info(new HttpData(loop, accept_fd));
+    // 设置客户端IP地址，用于限流功能
+    req_info->setClientIP(inet_ntoa(client_addr.sin_addr));
     req_info->getChannel()->setHolder(req_info);
     loop->queueInLoop(std::bind(&HttpData::newEvent, req_info));
   }

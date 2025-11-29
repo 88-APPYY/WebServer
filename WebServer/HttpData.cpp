@@ -9,6 +9,8 @@
 #include "EventLoop.h"
 #include "Util.h"
 #include "time.h"
+#include "DynamicHandler.h"
+#include "config.h"
 
 using namespace std;
 
@@ -131,6 +133,8 @@ void HttpData::reset() {
   // inBuffer_.clear();
   fileName_.clear();
   path_.clear();
+  fullPath_.clear();
+  queryParams_.clear();
   nowReadPos_ = 0;
   state_ = STATE_PARSE_URI;
   hState_ = H_START;
@@ -349,10 +353,11 @@ URIState HttpData::parseURI() {
     return PARSE_URI_ERROR;
   }
 
-  // filename
+  // 提取完整路径
   pos = request_line.find("/", pos);
   if (pos < 0) {
     fileName_ = "index.html";
+    fullPath_ = "/";
     HTTPVersion_ = HTTP_11;
     return PARSE_URI_SUCCESS;
   } else {
@@ -361,15 +366,21 @@ URIState HttpData::parseURI() {
       return PARSE_URI_ERROR;
     else {
       if (_pos - pos > 1) {
-        fileName_ = request_line.substr(pos + 1, _pos - pos - 1);
-        size_t __pos = fileName_.find('?');
-        if (__pos >= 0) {
-          fileName_ = fileName_.substr(0, __pos);
+        fullPath_ = request_line.substr(pos, _pos - pos);
+        
+        // 解析查询参数
+        size_t query_pos = fullPath_.find('?');
+        if (query_pos != string::npos) {
+          fileName_ = fullPath_.substr(1, query_pos - 1); // 去掉开头的'/'
+          string query_string = fullPath_.substr(query_pos + 1);
+          DynamicHandler::parseURLParams(query_string, queryParams_);
+        } else {
+          fileName_ = fullPath_.substr(1); // 去掉开头的'/'
         }
-      }
-
-      else
+      } else {
         fileName_ = "index.html";
+        fullPath_ = "/";
+      }
     }
     pos = _pos;
   }
@@ -483,32 +494,38 @@ HeaderState HttpData::parseHeaders() {
 }
 
 AnalysisState HttpData::analysisRequest() {
-  if (method_ == METHOD_POST) {
-    // ------------------------------------------------------
-    // My CV stitching handler which requires OpenCV library
-    // ------------------------------------------------------
-    // string header;
-    // header += string("HTTP/1.1 200 OK\r\n");
-    // if(headers_.find("Connection") != headers_.end() &&
-    // headers_["Connection"] == "Keep-Alive")
-    // {
-    //     keepAlive_ = true;
-    //     header += string("Connection: Keep-Alive\r\n") + "Keep-Alive:
-    //     timeout=" + to_string(DEFAULT_KEEP_ALIVE_TIME) + "\r\n";
-    // }
-    // int length = stoi(headers_["Content-length"]);
-    // vector<char> data(inBuffer_.begin(), inBuffer_.begin() + length);
-    // Mat src = imdecode(data, CV_LOAD_IMAGE_ANYDEPTH|CV_LOAD_IMAGE_ANYCOLOR);
-    // //imwrite("receive.bmp", src);
-    // Mat res = stitch(src);
-    // vector<uchar> data_encode;
-    // imencode(".png", res, data_encode);
-    // header += string("Content-length: ") + to_string(data_encode.size()) +
-    // "\r\n\r\n";
-    // outBuffer_ += header + string(data_encode.begin(), data_encode.end());
-    // inBuffer_ = inBuffer_.substr(length);
-    // return ANALYSIS_SUCCESS;
-  } else if (method_ == METHOD_GET || method_ == METHOD_HEAD) {
+  // 首先尝试处理动态请求
+  if (Config::getInstance().dynamic_config.enable_dynamic_requests) {
+    DynamicHandler* handler = DynamicHandlerManager::getInstance().getDynamicHandler();
+    std::string response;
+    
+    // 对于POST请求，解析请求体参数
+    if (method_ == METHOD_POST && headers_.find("Content-length") != headers_.end()) {
+      try {
+        int content_length = stoi(headers_["Content-length"]);
+        if (content_length > 0 && static_cast<int>(inBuffer_.size()) >= content_length) {
+          std::string body = inBuffer_.substr(0, content_length);
+          handler->parsePostParams(body, queryParams_);
+          inBuffer_ = inBuffer_.substr(content_length);
+        }
+      } catch (...) {
+        // 解析Content-length失败
+      }
+    }
+    
+    // 检查是否是动态请求
+    if (handler->handleRequest(fullPath_, queryParams_, 
+                              method_ == METHOD_GET ? "GET" : 
+                              method_ == METHOD_POST ? "POST" : "HEAD",
+                              clientIP_, response)) {
+      // 动态请求处理成功
+      outBuffer_ = response;
+      return ANALYSIS_SUCCESS;
+    }
+  }
+  
+  // 处理静态请求
+  if (method_ == METHOD_GET || method_ == METHOD_HEAD) {
     string header;
     header += "HTTP/1.1 200 OK\r\n";
     if (headers_.find("Connection") != headers_.end() &&
