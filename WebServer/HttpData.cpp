@@ -9,6 +9,7 @@
 #include "EventLoop.h"
 #include "Util.h"
 #include "time.h"
+#include "DynamicHandler.h"
 
 using namespace std;
 
@@ -256,13 +257,12 @@ void HttpData::handleRead() {
         if (connectionState_ != H_DISCONNECTING) handleRead();
       }
 
-      // if ((keepAlive_ || inBuffer_.size() > 0) && connectionState_ ==
-      // H_CONNECTED)
+      // if ((keepAlive_ || inBuffer_.size() > 0) && connectionState_ == H_CONNECTED)
       // {
       //     this->reset();
       //     events_ |= EPOLLIN;
       // }
-    } else if (!error_ && connectionState_ != H_DISCONNECTED)
+    } else if (!error_ && connectionState_ != H_DISCONNECTING)
       events_ |= EPOLLIN;
   }
 }
@@ -483,6 +483,44 @@ HeaderState HttpData::parseHeaders() {
 }
 
 AnalysisState HttpData::analysisRequest() {
+  // 检查是否为动态请求
+  DynamicHandler& handler = DynamicHandler::getInstance();
+  
+  // 重新解析完整的请求行以获取原始路径（因为parseURI方法可能已经修改了fileName_）
+  string request_line;
+  size_t pos = inBuffer_.find('\r');
+  if (pos != string::npos) {
+    request_line = inBuffer_.substr(0, pos);
+  } else {
+    // 如果没有找到\r，可能是POST请求，请求行在之前的parseURI中已经被处理了
+    // 这里简单处理，直接使用fileName_作为路径
+    request_line = "GET /" + fileName_ + " HTTP/1.1";
+  }
+  
+  string path, method_str, response;
+  unordered_map<string, string> params;
+  
+  if (handler.parseDynamicRequest(request_line, path, params, method_str) && handler.isDynamicRequest(path)) {
+    // 检查限流
+    // 这里需要获取客户端IP，暂时使用默认值"127.0.0.1"
+    string client_ip = "127.0.0.1";
+    if (!handler.checkRateLimit(client_ip, path)) {
+      // 超过限流阈值，返回429 Too Many Requests
+      outBuffer_ = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\n\r\nToo many requests";
+      return ANALYSIS_SUCCESS;
+    }
+    
+    // 处理动态请求
+    if (handler.handleDynamicRequest(path, params, method_str, response)) {
+      outBuffer_ = response;
+      return ANALYSIS_SUCCESS;
+    } else {
+      handleError(fd_, 500, "Internal Server Error");
+      return ANALYSIS_ERROR;
+    }
+  }
+  
+  // 静态请求处理（原有逻辑）
   if (method_ == METHOD_POST) {
     // ------------------------------------------------------
     // My CV stitching handler which requires OpenCV library
@@ -493,8 +531,7 @@ AnalysisState HttpData::analysisRequest() {
     // headers_["Connection"] == "Keep-Alive")
     // {
     //     keepAlive_ = true;
-    //     header += string("Connection: Keep-Alive\r\n") + "Keep-Alive:
-    //     timeout=" + to_string(DEFAULT_KEEP_ALIVE_TIME) + "\r\n";
+    //     header += string("Connection: Keep-Alive\r\n") + "Keep-Alive: timeout=" + to_string(DEFAULT_KEEP_ALIVE_TIME) + "\r\n";
     // }
     // int length = stoi(headers_["Content-length"]);
     // vector<char> data(inBuffer_.begin(), inBuffer_.begin() + length);
@@ -503,8 +540,7 @@ AnalysisState HttpData::analysisRequest() {
     // Mat res = stitch(src);
     // vector<uchar> data_encode;
     // imencode(".png", res, data_encode);
-    // header += string("Content-length: ") + to_string(data_encode.size()) +
-    // "\r\n\r\n";
+    // header += string("Content-length: ") + to_string(data_encode.size()) + "\r\n\r\n";
     // outBuffer_ += header + string(data_encode.begin(), data_encode.end());
     // inBuffer_ = inBuffer_.substr(length);
     // return ANALYSIS_SUCCESS;
