@@ -84,6 +84,17 @@ class HttpData : public std::enable_shared_from_this<HttpData> {
   void handleClose();
   void newEvent();
 
+  // 动态请求处理相关方法
+  HttpMethod getMethod() const { return method_; }
+  const std::string &getPath() const { return path_; }
+  const std::string &getInBuffer() const { return inBuffer_; }
+  std::string &getOutBuffer() { return outBuffer_; }
+  void setOutBuffer(const std::string &buffer) { outBuffer_ = buffer; }
+  bool isKeepAlive() const { return keepAlive_; }
+  int getFd() const { return fd_; }
+  const std::string &getClientIp() const { return clientIp_; }
+  void setClientIp(const std::string &ip) { clientIp_ = ip; }
+
  private:
   EventLoop *loop_;
   std::shared_ptr<Channel> channel_;
@@ -103,6 +114,7 @@ class HttpData : public std::enable_shared_from_this<HttpData> {
   bool keepAlive_;
   std::map<std::string, std::string> headers_;
   std::weak_ptr<TimerNode> timer_;
+  std::string clientIp_; // 客户端IP地址
 
   void handleRead();
   void handleWrite();
